@@ -267,14 +267,16 @@ main {
   display: grid;
   grid-template-columns: 1.3fr 0.7fr;
   gap: 1.5rem;
-  align-items: stretch;
+  align-items: start;
 }
 
 .gallery-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
   display: grid;
-  height: 100%;
+  height: auto;
+  align-items: start;
+  align-content: start;
 }
 
 .gallery-card {
@@ -282,14 +284,17 @@ main {
   border-radius: 12px;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
-.gallery-card img {
-  height: 100%;
+.gallery-card > img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
   object-fit: cover;
   border-radius: 12px;
-  flex: 1;
-  min-height: 240px;
+  flex: none;
+  min-height: 0;
 }
 
 .gallery-card h3 {
@@ -312,9 +317,10 @@ main {
 }
 
 .gallery-carousel .carousel-container {
-  height: 100%;
-  flex: 1;
-  min-height: 240px;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  flex: none;
+  min-height: 0;
 }
 
 .product-carousel .carousel-container {
@@ -322,9 +328,11 @@ main {
 }
 
 .carousel-image {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 12px;
   transition: opacity 300ms ease;
 }
