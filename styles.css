@@ -337,6 +337,10 @@ main {
   transition: opacity 300ms ease;
 }
 
+.carousel-image[hidden] {
+  display: none;
+}
+
 .carousel-nav {
   position: absolute;
   top: 50%;
