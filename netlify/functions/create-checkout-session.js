@@ -82,8 +82,16 @@ export const handler = async function (event) {
       };
     }
 
-    const normalizedEmail =
-      typeof email === "string" && email.includes("@") ? email : "";
+    const normalizedEmail = typeof email === "string" ? email.trim() : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return {
+        statusCode: 400,
+        body: JSON.stringify({
+          error: "A valid email is required for your receipt.",
+        }),
+      };
+    }
+
     const line_items = buildLineItems(items);
 
     // Add shipping cost as a line item
@@ -103,7 +111,10 @@ export const handler = async function (event) {
       payment_method_types: ["card"],
       line_items,
       mode: "payment",
-      ...(normalizedEmail ? { customer_email: normalizedEmail } : {}),
+      customer_email: normalizedEmail,
+      payment_intent_data: {
+        receipt_email: normalizedEmail,
+      },
       shipping_address_collection: {
         allowed_countries: ["US"],
       },

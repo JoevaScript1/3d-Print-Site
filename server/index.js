@@ -56,8 +56,11 @@ app.post("/create-checkout-session", async (req, res) => {
       return res.status(400).json({ error: "No items provided" });
     }
 
-    if (!email || typeof email !== "string" || !email.includes("@")) {
-      return res.status(400).json({ error: "A valid email is required" });
+    const normalizedEmail = typeof email === "string" ? email.trim() : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res
+        .status(400)
+        .json({ error: "A valid email is required for your receipt." });
     }
 
     const priceIds = await Promise.all(items.map((item) => getPriceId(item)));
@@ -65,12 +68,26 @@ app.post("/create-checkout-session", async (req, res) => {
       price: priceIds[index],
       quantity: item.quantity || 1,
     }));
+    line_items.push({
+      price_data: {
+        currency: "usd",
+        product_data: { name: "Shipping & Handling" },
+        unit_amount: 199,
+      },
+      quantity: 1,
+    });
 
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
       line_items,
       mode: "payment",
-      customer_email: email,
+      customer_email: normalizedEmail,
+      payment_intent_data: {
+        receipt_email: normalizedEmail,
+      },
+      shipping_address_collection: {
+        allowed_countries: ["US"],
+      },
       success_url:
         "http://localhost:5173/success.html?session_id={CHECKOUT_SESSION_ID}",
       cancel_url: "http://localhost:5173/canceled.html",

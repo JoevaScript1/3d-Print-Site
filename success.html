@@ -13,68 +13,117 @@
 
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Order Complete</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Order Confirmation | Joe's 3D Printing</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main class="section">
-      <div class="section-heading">
-        <p class="eyebrow">Order Complete</p>
-        <h2>Thanks for your purchase!</h2>
-        <p id="message">Loading your order details…</p>
-      </div>
+    <main class="order-confirmation section" aria-live="polite">
+      <section class="order-confirmation__card">
+        <p class="eyebrow" id="confirmation-eyebrow">Checking payment</p>
+        <div class="order-confirmation__mark" id="confirmation-mark" aria-hidden="true">…</div>
+        <h1 id="confirmation-title">Confirming your order</h1>
+        <p class="order-confirmation__message" id="message">We’re securely checking your payment with Stripe. Please keep this page open for a moment.</p>
 
-      <div class="checkout-summary">
-        <p><strong>Order status:</strong> <span id="payment-status">Loading…</span></p>
-        <p><strong>Email:</strong> <span id="customer-email">Loading…</span></p>
-        <p><strong>Amount:</strong> <span id="amount-total">Loading…</span></p>
-        <div id="line-items"></div>
-      </div>
+        <div class="order-confirmation__details" id="order-details" hidden>
+          <p><strong>Order reference</strong><span id="order-reference"></span></p>
+          <p><strong>Receipt email</strong><span id="customer-email"></span></p>
+          <p><strong>Payment</strong><span id="payment-status"></span></p>
+          <p><strong>Total paid</strong><span id="amount-total"></span></p>
+          <div class="order-confirmation__items" id="line-items"></div>
+        </div>
 
-      <a class="button primary" href="/">Return to Home</a>
+        <p class="order-confirmation__receipt" id="receipt-note" hidden>Stripe has been asked to email your receipt. If it doesn’t arrive shortly, check your spam folder.</p>
+        <div class="order-confirmation__actions">
+          <a class="button primary" href="/#store">Continue shopping</a>
+          <a class="button secondary" href="/#contact">Contact us</a>
+        </div>
+      </section>
     </main>
 
-    <script>
-      async function formatAmount(amount, currency) {
+    <script type="module">
+      import { getCheckoutSessionEndpoint } from './checkout-config.js';
+
+      const cartStorageKey = 'jo3dprints-cart-v1';
+      const elements = {
+        eyebrow: document.getElementById('confirmation-eyebrow'),
+        mark: document.getElementById('confirmation-mark'),
+        title: document.getElementById('confirmation-title'),
+        message: document.getElementById('message'),
+        details: document.getElementById('order-details'),
+        reference: document.getElementById('order-reference'),
+        email: document.getElementById('customer-email'),
+        status: document.getElementById('payment-status'),
+        total: document.getElementById('amount-total'),
+        items: document.getElementById('line-items'),
+        receipt: document.getElementById('receipt-note'),
+      };
+
+      function formatAmount(amount, currency) {
         return new Intl.NumberFormat('en-US', {
           style: 'currency',
-          currency,
+          currency: currency.toUpperCase(),
         }).format(amount / 100);
       }
 
+      function showFailure(title, message) {
+        elements.eyebrow.textContent = 'Order not confirmed';
+        elements.mark.textContent = '!';
+        elements.mark.classList.add('is-error');
+        elements.title.textContent = title;
+        elements.message.textContent = message;
+      }
+
       async function loadSession() {
-        const params = new URLSearchParams(window.location.search);
-        const sessionId = params.get('session_id');
+        const sessionId = new URLSearchParams(window.location.search).get('session_id');
         if (!sessionId) {
-          document.getElementById('message').textContent = 'No checkout session ID found.';
+          showFailure('We couldn’t find your order', 'No Stripe checkout reference was included. If you were charged, please contact us and we’ll help locate your order.');
           return;
         }
 
         try {
-          const res = await fetch(`/.netlify/functions/checkout-session?session_id=${encodeURIComponent(sessionId)}`);
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data.error || 'Unable to load session');
-          }
+          const response = await fetch(getCheckoutSessionEndpoint(sessionId));
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Unable to verify payment.');
 
           const session = data.session;
-          document.getElementById('payment-status').textContent = session.payment_status;
-          document.getElementById('customer-email').textContent = session.customer_details?.email || 'N/A';
-          document.getElementById('amount-total').textContent = await formatAmount(session.amount_total, session.currency);
-          document.getElementById('message').textContent = 'Your payment was completed successfully.';
+          if (session.status !== 'complete' || session.payment_status !== 'paid') {
+            showFailure('Payment is not confirmed yet', 'Stripe has not confirmed a completed payment for this order. Your cart is still saved. Please contact us if your payment method shows a charge.');
+            return;
+          }
 
-          const lineItemsContainer = document.getElementById('line-items');
-          lineItemsContainer.innerHTML = '<h3>Items</h3>';
+          elements.eyebrow.textContent = 'Order confirmed';
+          elements.mark.textContent = '✓';
+          elements.mark.classList.add('is-success');
+          elements.title.textContent = 'Thank you for your order!';
+          elements.message.textContent = 'Your payment was successful and your order is confirmed. We’ll use the shipping details entered at secure checkout.';
+          elements.reference.textContent = session.id;
+          elements.email.textContent = session.customer_details?.email || 'Email entered at checkout';
+          elements.status.textContent = 'Paid';
+          elements.total.textContent = formatAmount(session.amount_total, session.currency);
+
+          const heading = document.createElement('h2');
+          heading.textContent = 'Items in this order';
           const list = document.createElement('ul');
-          session.line_items.data.forEach((item) => {
-            const li = document.createElement('li');
-            li.textContent = `${item.quantity} × ${item.description} — ${item.price.unit_amount ? new Intl.NumberFormat('en-US', { style: 'currency', currency: item.price.currency }).format(item.price.unit_amount / 100) : ''}`;
-            list.appendChild(li);
+          (session.line_items?.data || []).forEach((item) => {
+            const listItem = document.createElement('li');
+            const amount = item.amount_total ?? item.price?.unit_amount;
+            const price = amount == null ? '' : ` — ${formatAmount(amount * (item.amount_total == null ? item.quantity : 1), item.currency || item.price?.currency || session.currency)}`;
+            listItem.textContent = `${item.quantity} × ${item.description}${price}`;
+            list.appendChild(listItem);
           });
-          lineItemsContainer.appendChild(list);
-        } catch (err) {
-          console.error(err);
-          document.getElementById('message').textContent = 'Unable to load order details. Please contact support if you need help.';
+          elements.items.replaceChildren(heading, list);
+          elements.details.hidden = false;
+          elements.receipt.hidden = false;
+
+          try {
+            localStorage.removeItem(cartStorageKey);
+          } catch (error) {
+            console.warn('Order confirmed, but the saved cart could not be cleared.', error);
+          }
+        } catch (error) {
+          console.error(error);
+          showFailure('We’re having trouble verifying your order', 'Your cart has not been cleared. Please refresh this page in a moment, or contact us with your checkout email if you see a charge.');
         }
       }
 
