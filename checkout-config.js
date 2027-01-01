@@ -5,16 +5,15 @@ export function getCheckoutEndpoint(
     return "http://localhost:4242/create-checkout-session";
   }
 
-  return "/.netlify/functions/create-checkout-session";
+  return "/api/create-checkout-session";
 }
 
 export function getCheckoutSessionEndpoint(
-  sessionId,
   origin = typeof window !== "undefined" ? window.location.origin : "",
 ) {
   if (!origin || origin.includes("localhost") || origin.includes("127.0.0.1")) {
-    return `http://localhost:4242/checkout-session?session_id=${encodeURIComponent(sessionId)}`;
+    return "http://localhost:4242/checkout-session";
   }
 
-  return `/.netlify/functions/checkout-session?session_id=${encodeURIComponent(sessionId)}`;
+  return "/api/checkout-session";
 }

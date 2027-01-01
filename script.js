@@ -13,27 +13,42 @@ const checkoutEmail = document.getElementById("checkout-email");
 const checkoutError = document.getElementById("checkout-error");
 const cartStorageKey = "jo3dprints-cart-v1";
 const shippingPrice = 1.99;
+const maxQuantity = 10;
+const maxTotalQuantity = 30;
 
 function loadCart() {
   try {
     const savedCart = JSON.parse(localStorage.getItem(cartStorageKey) || "[]");
     if (!Array.isArray(savedCart)) return [];
-
-    return savedCart
-      .filter(
-        (item) =>
+    const restored = [];
+    let remaining = maxTotalQuantity;
+    for (const item of savedCart.slice(0, 100)) {
+      const button = [...addToCartButtons].find(
+        (candidate) =>
           item &&
-          typeof item.name === "string" &&
-          Number.isFinite(Number(item.price)) &&
-          Number(item.price) > 0 &&
-          Number.isInteger(Number(item.quantity)) &&
-          Number(item.quantity) > 0,
+          (item.id
+            ? candidate.dataset.id === item.id
+            : candidate.dataset.name === item.name),
+      );
+      const quantity = Number(item?.quantity);
+      if (
+        !button ||
+        restored.some((entry) => entry.id === button.dataset.id) ||
+        !Number.isInteger(quantity) ||
+        quantity < 1 ||
+        remaining < 1
       )
-      .map((item) => ({
-        name: item.name,
-        price: Number(item.price),
-        quantity: Number(item.quantity),
-      }));
+        continue;
+      const accepted = Math.min(quantity, maxQuantity, remaining);
+      restored.push({
+        id: button.dataset.id,
+        name: button.dataset.name,
+        price: Number(button.dataset.price),
+        quantity: accepted,
+      });
+      remaining -= accepted;
+    }
+    return restored;
   } catch {
     return [];
   }
@@ -138,6 +153,19 @@ function changeQuantity(name, change) {
   const item = cartItems.find((cartItem) => cartItem.name === name);
   if (!item) return;
 
+  if (
+    change > 0 &&
+    (item.quantity >= maxQuantity ||
+      cartItems.reduce((sum, entry) => sum + entry.quantity, 0) >=
+        maxTotalQuantity)
+  ) {
+    if (checkoutError) {
+      checkoutError.textContent = `Limit ${maxQuantity} per product and ${maxTotalQuantity} items per order.`;
+      checkoutError.hidden = false;
+    }
+    return;
+  }
+
   item.quantity += change;
   if (item.quantity <= 0) {
     removeFromCart(name);
@@ -156,15 +184,25 @@ function removeFromCart(name) {
 
 addToCartButtons.forEach((button) => {
   button.addEventListener("click", () => {
+    const id = button.dataset.id;
     const name = button.dataset.name;
     const price = Number(button.dataset.price);
-    if (!name || !Number.isFinite(price) || price <= 0) return;
+    if (!id || !name || !Number.isFinite(price) || price <= 0) return;
 
-    const existingItem = cartItems.find(
-      (item) => item.name === name && item.price === price,
-    );
+    const existingItem = cartItems.find((item) => item.id === id);
+    if (
+      (existingItem?.quantity || 0) >= maxQuantity ||
+      cartItems.reduce((sum, item) => sum + item.quantity, 0) >=
+        maxTotalQuantity
+    ) {
+      if (checkoutError) {
+        checkoutError.textContent = `Limit ${maxQuantity} per product and ${maxTotalQuantity} items per order.`;
+        checkoutError.hidden = false;
+      }
+      return;
+    }
     if (existingItem) existingItem.quantity += 1;
-    else cartItems.push({ name, price, quantity: 1 });
+    else cartItems.push({ id, name, price, quantity: 1 });
 
     saveCart();
     renderCart();
@@ -200,7 +238,10 @@ if (checkoutButton) {
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: cartItems, email }),
+        body: JSON.stringify({
+          items: cartItems.map(({ id, quantity }) => ({ id, quantity })),
+          email,
+        }),
       });
 
       if (!res.ok) {

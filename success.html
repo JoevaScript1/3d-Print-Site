@@ -1,6 +1,17 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <meta name="referrer" content="no-referrer" />
+    <script>
+      // Remove the checkout reference before loading any third-party resources.
+      window.checkoutSessionId = new URLSearchParams(location.search).get('session_id');
+      if (window.checkoutSessionId) {
+        try { sessionStorage.setItem('checkout-session-id', window.checkoutSessionId); } catch {}
+        history.replaceState(null, '', location.pathname);
+      } else {
+        try { window.checkoutSessionId = sessionStorage.getItem('checkout-session-id'); } catch {}
+      }
+    </script>
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=AW-17374961819"></script>
     <script>
@@ -75,14 +86,19 @@
       }
 
       async function loadSession() {
-        const sessionId = new URLSearchParams(window.location.search).get('session_id');
+        const sessionId = window.checkoutSessionId;
         if (!sessionId) {
           showFailure('We couldn’t find your order', 'No Stripe checkout reference was included. If you were charged, please contact us and we’ll help locate your order.');
           return;
         }
 
         try {
-          const response = await fetch(getCheckoutSessionEndpoint(sessionId));
+          const response = await fetch(getCheckoutSessionEndpoint(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId }),
+            cache: 'no-store',
+          });
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || 'Unable to verify payment.');
 
@@ -98,7 +114,7 @@
           elements.title.textContent = 'Thank you for your order!';
           elements.message.textContent = 'Your payment was successful and your order is confirmed. We’ll use the shipping details entered at secure checkout.';
           elements.reference.textContent = session.id;
-          elements.email.textContent = session.customer_details?.email || 'Email entered at checkout';
+          elements.email.textContent = 'Email entered at checkout';
           elements.status.textContent = 'Paid';
           elements.total.textContent = formatAmount(session.amount_total, session.currency);
 

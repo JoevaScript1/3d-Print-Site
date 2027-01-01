@@ -3,6 +3,11 @@ import Stripe from "stripe";
 import cors from "cors";
 import bodyParser from "body-parser";
 import dotenv from "dotenv";
+import {
+  checkoutParams,
+  isValidSessionId,
+  publicSession,
+} from "../shared/checkout.js";
 
 dotenv.config();
 
@@ -16,83 +21,35 @@ if (!stripeSecret) {
 
 const stripe = new Stripe(stripeSecret, { apiVersion: "2022-11-15" });
 
-const productPriceCache = new Map();
-
-async function getPriceId(item) {
-  const key = `${item.name}::${item.price}`;
-  if (productPriceCache.has(key)) {
-    return productPriceCache.get(key);
-  }
-
-  const product = await stripe.products.create({
-    name: item.name,
-    metadata: {
-      demo_mode: "true",
-      item_name: item.name,
-    },
-  });
-
-  const price = await stripe.prices.create({
-    product: product.id,
-    currency: "usd",
-    unit_amount: Math.round((item.price || 0) * 100),
-  });
-
-  productPriceCache.set(key, price.id);
-  return price.id;
-}
-
 app.use(cors({ origin: "http://localhost:5173" }));
-app.use(express.json());
+// The webhook needs the unparsed request body for signature verification.
+app.use((req, res, next) =>
+  req.path === "/webhook"
+    ? next()
+    : express.json({ limit: "8kb" })(req, res, next),
+);
+app.use((req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
 app.get("/", (req, res) => {
   res.send("Stripe demo server running");
 });
 
 app.post("/create-checkout-session", async (req, res) => {
+  let params;
   try {
-    const { items, email } = req.body;
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ error: "No items provided" });
-    }
-
-    const normalizedEmail = typeof email === "string" ? email.trim() : "";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      return res
-        .status(400)
-        .json({ error: "A valid email is required for your receipt." });
-    }
-
-    const priceIds = await Promise.all(items.map((item) => getPriceId(item)));
-    const line_items = items.map((item, index) => ({
-      price: priceIds[index],
-      quantity: item.quantity || 1,
-    }));
-    line_items.push({
-      price_data: {
-        currency: "usd",
-        product_data: { name: "Shipping & Handling" },
-        unit_amount: 199,
-      },
-      quantity: 1,
-    });
-
-    const session = await stripe.checkout.sessions.create({
-      payment_method_types: ["card"],
-      line_items,
-      mode: "payment",
-      customer_email: normalizedEmail,
-      payment_intent_data: {
-        receipt_email: normalizedEmail,
-      },
-      shipping_address_collection: {
-        allowed_countries: ["US"],
-      },
-      success_url:
-        "http://localhost:5173/success.html?session_id={CHECKOUT_SESSION_ID}",
-      cancel_url: "http://localhost:5173/canceled.html",
-    });
-
+    params = checkoutParams(
+      req.body?.items,
+      req.body?.email,
+      "http://localhost:5173",
+    );
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  try {
+    const session = await stripe.checkout.sessions.create(params);
     return res.json({ url: session.url });
   } catch (err) {
     console.error(err);
@@ -100,18 +57,18 @@ app.post("/create-checkout-session", async (req, res) => {
   }
 });
 
-app.get("/checkout-session", async (req, res) => {
+app.post("/checkout-session", async (req, res) => {
   try {
-    const sessionId = req.query.session_id;
-    if (!sessionId) {
-      return res.status(400).json({ error: "Missing session_id" });
+    const sessionId = req.body?.sessionId;
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({ error: "Invalid order reference" });
     }
 
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
-      expand: ["line_items", "customer"],
+      expand: ["line_items"],
     });
 
-    return res.json({ session });
+    return res.json({ session: publicSession(session) });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Unable to retrieve session" });
@@ -127,13 +84,10 @@ app.post(
     const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
     if (!webhookSecret) {
-      console.warn(
-        "No STRIPE_WEBHOOK_SECRET configured; webhook signature will not be verified.",
+      console.error(
+        "STRIPE_WEBHOOK_SECRET is required for webhook verification.",
       );
-      // If no secret, just parse the body and acknowledge for local testing
-      const event = JSON.parse(req.body.toString());
-      console.log("Received webhook event (no verification):", event.type);
-      return res.json({ received: true });
+      return res.status(503).json({ error: "Webhook not configured" });
     }
 
     try {

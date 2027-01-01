@@ -1,44 +1,45 @@
 import Stripe from "stripe";
-import dotenv from "dotenv";
+import {
+  isValidSessionId,
+  MAX_BODY_BYTES,
+  publicSession,
+} from "../../shared/checkout.js";
 
-dotenv.config();
+export const config = {
+  path: "/api/checkout-session",
+  rateLimit: { windowLimit: 20, windowSize: 60, aggregateBy: ["ip", "domain"] },
+};
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+const response = (statusCode, body) =>
+  Response.json(body, {
+    status: statusCode,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
+  });
 
-export const handler = async function (event) {
-  if (event.httpMethod !== "GET") {
-    return {
-      statusCode: 405,
-      body: JSON.stringify({ error: "Method not allowed" }),
-    };
-  }
-
+export default async (request) => {
+  if (request.method !== "POST")
+    return response(405, { error: "Method not allowed" });
+  let sessionId;
   try {
-    const sessionId = event.queryStringParameters?.session_id;
-    if (!sessionId) {
-      return {
-        statusCode: 400,
-        body: JSON.stringify({ error: "Missing session_id" }),
-      };
-    }
-
+    if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES)
+      throw new Error();
+    const body = await request.text();
+    if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) throw new Error();
+    sessionId = JSON.parse(body).sessionId;
+    if (!isValidSessionId(sessionId)) throw new Error();
+  } catch {
+    return response(400, { error: "Invalid order reference." });
+  }
+  try {
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
-      expand: ["line_items", "customer"],
+      expand: ["line_items"],
     });
-
-    return {
-      statusCode: 200,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session }),
-    };
-  } catch (err) {
-    console.error(err);
-    return {
-      statusCode: 500,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        error: err.message || "Unable to retrieve session",
-      }),
-    };
+    return response(200, { session: publicSession(session) });
+  } catch {
+    return response(400, { error: "Unable to retrieve order." });
   }
 };
